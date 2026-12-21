@@ -1,0 +1,28 @@
+name: Update Billing Budget
+on:
+  workflow_dispatch:
+    inputs:
+      amount:
+        description: 'תקציב חודשי בשקלים'
+        default: '5'
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: עדכון תקציב
+        run: |
+          B=01AFA9-BBAF43-8D5C6E
+          T=$(gcloud auth print-access-token)
+          echo "== list =="
+          curl -s -H "Authorization: Bearer $T" -H "x-goog-user-project: g-room-escape-room-management" "https://billingbudgets.googleapis.com/v1/billingAccounts/$B/budgets" | tee b.json
+          echo
+          N=$(python3 -c "import json;d=json.load(open('b.json'));print(d['budgets'][0]['name'])" 2>/dev/null)
+          [ -z "$N" ] && { echo "NO ACCESS or no budget"; exit 0; }
+          echo "== patch $N =="
+          curl -s -X PATCH -H "Authorization: Bearer $T" -H "x-goog-user-project: g-room-escape-room-management" -H "Content-Type: application/json" \
+            "https://billingbudgets.googleapis.com/v1/$N?updateMask=amount" \
+            -d "{\"amount\":{\"specifiedAmount\":{\"currencyCode\":\"ILS\",\"units\":\"${{ github.event.inputs.amount }}\"}}}"
