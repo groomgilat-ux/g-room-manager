@@ -421,6 +421,7 @@ exports.checkNewBookings = onSchedule({ schedule: 'every 20 minutes', timeZone: 
         const f = String(a.from); const date = `${f.slice(6, 8)}/${f.slice(4, 6)}`; const time = `${f.slice(8, 10)}:${f.slice(10, 12)}`;
         const name = `${a.first || ''} ${a.last || ''}`.trim() || 'לקוח';
         await pushTo('admin', 'קבוצה חדשה ביומן', `${date} בשעה ${time} · ${name} · ${Number(a.parts || a.participants || 2)} שחקנים`).catch(() => {});
+        try { await createOffer(`${f.slice(0, 4)}-${f.slice(4, 6)}-${f.slice(6, 8)}`, time, name, a.cell || '', Number(a.parts || a.participants || 0) || null); } catch (e) { console.warn('createOffer', e.message); }
         // תור להיום או למחר בלי מפעיל: התראה נפרדת וקצרה
         try {
             const dd = `${f.slice(0, 4)}-${f.slice(4, 6)}-${f.slice(6, 8)}`;
@@ -578,12 +579,21 @@ exports.autoSyncCalendar = onSchedule({ schedule: 'every 120 minutes', timeZone:
     const blocks = new Set(); try { (await db.collection('slot_blocks').where('date', '>=', today).get()).docs.forEach(d => blocks.add(d.id)); } catch (e) { console.warn('slot_blocks:', e.message); } // מועדים שנמחקו ידנית ע"י המנהל
     const weekStart0 = asAddDays(today, -asDow(today));
     let totalAdd = 0, totalDel = 0;
-    for (let w = 0; w < 3; w++) { // השבוע הנוכחי ושני הבאים
+    // אזור קרוב: פתיחה וסגירה לפי זמינות עובדים. אזור רחוק (כשמופעל): מועדים מלאים לפי שעות הפעילות והרשת, בלי מחיקה אוטומטית.
+    const farOn = settings.farBaselineEnabled === true;
+    const NEAR = farOn ? (Number(settings.nearDays) || 14) : 1e9, HORIZON = farOn ? (Number(settings.horizonDays) || 30) : 1e9;
+    const closed = new Set(Array.isArray(settings.closedDates) ? settings.closedDates : []);
+    let addBudget = farOn ? 90 : 1e9; // מגבלת הוספות בכל הרצה, כדי לא להעמיס על Tor4You (ההמשך בהרצה הבאה)
+    const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+    const weeksN = farOn ? Math.ceil((daysBetween(weekStart0, today) + HORIZON + 1) / 7) : 3;
+    for (let w = 0; w < weeksN; w++) { // השבוע הנוכחי ועד האופק
         const ws = asAddDays(weekStart0, w * 7); const we = asAddDays(ws, 6);
         let map; try { map = await loadSlotsMapForWeek(compactDate(ws), compactDate(we)); } catch (e) { console.warn('autoSync stop:', e.message); return; }
         const toAdd = [], toRemove = [];
         for (let i = 0; i < 7; i++) {
             const dStr = asAddDays(ws, i); if (dStr < today) continue;
+            const off = daysBetween(today, dStr); if (off > HORIZON) continue;
+            const far = farOn && off > NEAR; const isClosed = closed.has(dStr);
             const dow = asDow(dStr); const r = asRange(dow, oh); if (!r) continue;
             const existing = map[dStr] || [];
             const occ = existing.map(s => ({ a: asMin(s.time), b: asMin(s.time) + asDur(s) }));
@@ -592,15 +602,16 @@ exports.autoSyncCalendar = onSchedule({ schedule: 'every 120 minutes', timeZone:
             occ.forEach(o => { for (let t = o.b + GAP; t < r.close; t += AS_STEP) anchored.add(t); for (let t = o.a - AS_STEP; t >= r.open; t -= AS_STEP) anchored.add(t); });
             const order = [...[...anchored].sort((x, y) => x - y), ...asGrid(dow, oh).filter(t => !anchored.has(t))];
             order.forEach(t => {
+                if (isClosed || addBudget <= 0) return;
                 if (dStr === today && t <= nowMin) return;
                 if (occ.some(o => t < o.b + GAP && o.a < t + AS_SLOT + GAP)) return;
                 if (blocks.has(`${dStr}_${asTime(t).replace(':', '')}`)) return;
-                if (!asCovered(rangesByEmp, dStr, t, AS_SLOT)) return;
-                occ.push({ a: t, b: t + AS_SLOT }); toAdd.push({ date: dStr, time: asTime(t) });
+                if (!far && !asCovered(rangesByEmp, dStr, t, AS_SLOT)) return;
+                occ.push({ a: t, b: t + AS_SLOT }); toAdd.push({ date: dStr, time: asTime(t) }); addBudget--;
             });
             existing.forEach(s => {
                 if (s.isBooked || !s.id || !s.vfib) return;
-                if (asCovered(rangesByEmp, dStr, asMin(s.time), asDur(s))) return;
+                if (!isClosed && (far || asCovered(rangesByEmp, dStr, asMin(s.time), asDur(s)))) return;
                 if (dStr === today && asMin(s.time) <= nowMin) return;
                 toRemove.push({ slotid: s.id, vfib: s.vfib });
             });
@@ -664,6 +675,118 @@ exports.notifyNewIssues = onSchedule({ schedule: 'every 1 minutes', timeZone: 'A
 });
 
 
+// ===================== הצעות תורים לעובדים =====================
+// תור חדש שנרשם (מיום +3 ומעלה): קודם נשלחת הצעה לעובדים שהזמינות שהזינו מכסה אותו, ואם אין כאלה או שאף אחד לא ענה, מתרחבת לכולם.
+// אישור משייך את התור אוטומטית, דחייה מעדכנת את המנהל.
+const OFFER_MIN_DAYS = 3, OFFER_EXPAND_MS = 3 * 3600 * 1000;
+const offerId = (dd, time) => `${dd}_${String(time).replace(':', '')}`;
+const offerWhen = (o) => `${o.date.slice(8, 10)}/${o.date.slice(5, 7)} בשעה ${o.time}`;
+async function offerCandidates(dd, time, exclude) {
+    const db = gdb(); const t = asMin(time);
+    const [emps, cons, asg] = await Promise.all([
+        db.collection('employees').get(),
+        db.collection('constraints').where('date', '==', dd).get(),
+        db.collection('assignments').where('date', '==', dd).get()
+    ]);
+    const busy = new Set(); asg.docs.forEach(d => { const a = d.data(); if (a.employeeId && a.time && Math.abs(asMin(a.time) - t) < 90) busy.add(String(a.employeeId)); });
+    const rng = {};
+    cons.docs.forEach(d => { const c = d.data(); if (c.type !== 'available' || !c.employeeId || !c.startTime || !c.endTime) return; (rng[c.employeeId] = rng[c.employeeId] || []).push({ s: asMin(c.startTime), e: asMin(c.endTime) }); });
+    const all = emps.docs.map(d => ({ id: d.id, name: (d.data() || {}).name || '' })).filter(e => !busy.has(e.id) && !(exclude || []).includes(e.id));
+    const covered = all.filter(e => (rng[e.id] || []).some(r => r.s <= t - AS_PRE && r.e >= t + AS_SLOT));
+    return { all, covered };
+}
+async function createOffer(dd, time, name, phone, players) {
+    const db = gdb();
+    const g = await db.collection('app_settings').doc('global').get(); const st = g.exists ? g.data() : {};
+    if (!st.offersEnabled) return;
+    if (dd < jlDate(OFFER_MIN_DAYS)) return;
+    const id = offerId(dd, time);
+    if ((await db.collection('assignments').doc(id).get()).exists) return;
+    const { all, covered } = await offerCandidates(dd, time, []);
+    const stage = covered.length ? 1 : 2; const targets = (covered.length ? covered : all).map(e => e.id);
+    const o = { date: dd, time, customerName: name || '', customerPhone: phone || '', players: players || null, status: 'open', stage, targets, declined: [], createdAt: new Date().toISOString(), expandAt: stage === 1 ? Date.now() + OFFER_EXPAND_MS : 0 };
+    try { await db.collection('offers').doc(id).create(o); } catch (e) { return; } // כבר קיימת
+    const body = `${offerWhen(o)}${players ? ' · ' + players + ' שחקנים' : ''}`;
+    await Promise.all(targets.map(t => pushTo(t, 'תור חדש: האם תוכל/י להפעיל?', body, 'offers').catch(() => {})));
+    if (targets.length) await pushTo('admin', 'נשלחה הצעת תור לעובדים', `${body} · נשלח ל-${targets.length} עובדים${stage === 1 ? ' (לפי זמינות)' : ' (אין זמינות מתאימה)'}`, 'calendar').catch(() => {});
+    else await pushTo('admin', 'תור חדש ללא מפעיל', `${body} · אין עובד פנוי להצעה`, 'calendar').catch(() => {});
+}
+async function expandOffer(ref, o) {
+    const { all } = await offerCandidates(o.date, o.time, o.targets || []);
+    const add = all.map(e => e.id);
+    const upd = { stage: 2, expandAt: 0, expandedAt: new Date().toISOString() }; if (add.length) upd.targets = FieldValue.arrayUnion(...add);
+    await ref.update(upd);
+    const body = `${offerWhen(o)}${o.players ? ' · ' + o.players + ' שחקנים' : ''}`;
+    await Promise.all(add.map(t => pushTo(t, 'תור חדש: האם תוכל/י להפעיל?', body, 'offers').catch(() => {})));
+    await pushTo('admin', add.length ? 'ההצעה הורחבה לכל העובדים' : 'תור ללא מפעיל', `${body}${add.length ? ` · נשלח ל-${add.length} עובדים נוספים` : ' · אין עובד נוסף פנוי'}`, 'calendar').catch(() => {});
+}
+async function cancelOfferFor(dd, time) {
+    const ref = gdb().collection('offers').doc(offerId(dd, time)); const s = await ref.get(); if (!s.exists) return;
+    const o = s.data();
+    if (o.status === 'open') await ref.update({ status: 'cancelled', cancelledAt: new Date().toISOString() });
+    else if (o.status === 'taken') await pushTo('admin', 'תור שאושר בוטל על ידי הלקוח', `${offerWhen(o)} · ${o.takenByName || 'עובד'}`, 'calendar').catch(() => {});
+}
+
+// אישור או דחייה של הצעה (נקרא מהאפליקציה)
+exports.respondOffer = functions.https.onRequest((req, res) => {
+    cors(req, res, async () => {
+        if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'POST only' });
+        const { offerId: oid, employeeId, action } = req.body || {};
+        if (!oid || !employeeId || !['accept', 'decline'].includes(action)) return res.status(400).json({ success: false, error: 'bad request' });
+        try {
+            const db = gdb();
+            const sec = await db.collection('admin_secrets').doc('main').get();
+            if (sec.exists && sec.data().secureMode) { // במצב מאובטח: חובה אסימון כניסה תקף של אותו עובד
+                const tok = (req.get('Authorization') || '').replace(/^Bearer /, '');
+                let dec; try { dec = await admin.auth().verifyIdToken(tok); } catch (e) { return res.status(401).json({ success: false, error: 'unauthorized' }); }
+                if (dec.role !== 'admin' && String(dec.empId) !== String(employeeId)) return res.status(403).json({ success: false, error: 'forbidden' });
+            }
+            const emp = await db.collection('employees').doc(String(employeeId)).get();
+            const empName = emp.exists ? (emp.data().name || '') : '';
+            const ref = db.collection('offers').doc(String(oid)); const aRef = db.collection('assignments').doc(String(oid));
+            const out = await db.runTransaction(async tx => {
+                const s = await tx.get(ref); if (!s.exists) return { state: 'gone' };
+                const o = s.data();
+                if (o.status !== 'open') return { state: o.status === 'taken' ? 'taken' : 'closed', by: o.takenByName || '', o };
+                if (!(o.targets || []).includes(String(employeeId))) return { state: 'forbidden' };
+                if (action === 'decline') { tx.update(ref, { declined: FieldValue.arrayUnion(String(employeeId)) }); return { state: 'declined', o }; }
+                const a = await tx.get(aRef);
+                if (a.exists) { tx.update(ref, { status: 'closed', closedAt: new Date().toISOString() }); return { state: 'taken', by: '', o }; }
+                tx.set(aRef, { date: o.date, time: o.time, customerName: o.customerName || '', customerPhone: o.customerPhone || '', players: o.players || null, room: '', employeeId: String(employeeId) });
+                tx.update(ref, { status: 'taken', takenBy: String(employeeId), takenByName: empName, takenAt: new Date().toISOString() });
+                return { state: 'accepted', o };
+            });
+            if (out.state === 'accepted') await pushTo('admin', 'תור שויך לעובד', `${empName} · ${offerWhen(out.o)}${out.o.customerName ? ' · ' + out.o.customerName : ''}`, 'calendar').catch(() => {});
+            if (out.state === 'declined') {
+                await pushTo('admin', 'עובד דחה הצעת תור', `${empName} · ${offerWhen(out.o)}`, 'calendar').catch(() => {});
+                const cur = (await ref.get()).data();
+                if (cur && cur.status === 'open' && (cur.targets || []).every(t => (cur.declined || []).includes(t))) {
+                    if (cur.stage === 1) await expandOffer(ref, cur);
+                    else if (!cur.allDeclinedNotified) { await ref.update({ allDeclinedNotified: true }); await pushTo('admin', 'כל העובדים דחו את התור', `${offerWhen(cur)}${cur.customerName ? ' · ' + cur.customerName : ''}`, 'calendar').catch(() => {}); }
+                }
+            }
+            return res.status(200).json({ success: true, state: out.state, by: out.by || '' });
+        } catch (e) { console.error('respondOffer', e); return res.status(500).json({ success: false, error: e.message }); }
+    });
+});
+
+// כל 15 דקות: הרחבת הצעות שלא נענו, התראות למנהל על תורים שעדיין בלי מפעיל, וניקוי הצעות ישנות
+exports.offerFollowUp = onSchedule({ schedule: 'every 15 minutes', timeZone: 'Asia/Jerusalem', region: 'us-central1' }, async () => {
+    const db = gdb(); const today = jlDate(0); const near = jlDate(OFFER_MIN_DAYS);
+    const open = await db.collection('offers').where('status', '==', 'open').get();
+    for (const d of open.docs) {
+        const o = d.data();
+        if (o.date < today) { await d.ref.update({ status: 'expired' }); continue; }
+        const allDeclined = (o.targets || []).length && (o.targets || []).every(t => (o.declined || []).includes(t));
+        if (o.stage === 1 && ((o.expandAt && o.expandAt <= Date.now()) || allDeclined)) { await expandOffer(d.ref, o); continue; }
+        const body = `${offerWhen(o)}${o.customerName ? ' · ' + o.customerName : ''}`;
+        if (o.date < near && !o.nearNotified) { await d.ref.update({ nearNotified: true }); await pushTo('admin', 'תור קרוב ללא מפעיל', body, 'calendar').catch(() => {}); continue; }
+        if (!o.staleNotified && Date.now() - Date.parse(o.createdAt || 0) > 24 * 3600 * 1000) { await d.ref.update({ staleNotified: true }); await pushTo('admin', 'תור ממתין למפעיל מעל יממה', body, 'calendar').catch(() => {}); }
+    }
+    try { const old = await db.collection('offers').where('date', '<', jlDate(-3)).get(); await Promise.all(old.docs.map(x => x.ref.delete())); } catch (e) {}
+});
+
+
 // ===================== Webhook של Tor4You =====================
 // הכתובת נרשמת ב-Tor4You: הגדרות / קישוריות / Webhook. הסוד מודבק במסך ההגדרות של המערכת.
 const crypto = require("crypto");
@@ -680,7 +803,8 @@ exports.tor4youWebhook = functions.https.onRequest(async (req, res) => {
         if (!okSig || Math.abs(Date.now() / 1000 - Number(ts)) > 600) return res.status(401).send('bad signature');
         const b = req.body || {};
         if (b.hooktype !== 'appointments') return res.status(200).send('ignored');
-        if (String(b.id) !== '0') { try { await gdb().collection('webhook_seen').doc(`appt_${b.id}`).create({ at: new Date().toISOString() }); } catch (e) { return res.status(200).send('duplicate'); } }
+        if (String(b.id) !== '0') { try { await gdb().collection('webhook_seen').doc(`appt_${b.id}_${b.action}`).create({ at: new Date().toISOString() }); } catch (e) { return res.status(200).send('duplicate'); } }
+        if (String(b.action) === '3' && b.ISOFrom_date) { const iso3 = String(b.ISOFrom_date); await cancelOfferFor(iso3.slice(0, 10), iso3.slice(11, 16)).catch(e => console.warn('cancelOffer', e.message)); }
         if (String(b.action) === '1' && String(b.apptstatus) === '1' && b.ISOFrom_date) {
             const iso = String(b.ISOFrom_date); // 2026-11-05 19:30:00
             const dd = iso.slice(0, 10); const time = iso.slice(11, 16); const stamp = iso.replace(/\D/g, '').slice(0, 12);
@@ -691,6 +815,7 @@ exports.tor4youWebhook = functions.https.onRequest(async (req, res) => {
                 const name = `${b.customerfirst || ''} ${b.customerlast || ''}`.trim() || 'לקוח';
                 await markStamp(stamp); // שהסריקה הגיבוי לא תתריע שוב
                 await pushTo('admin', 'קבוצה חדשה ביומן', `${dd.slice(8, 10)}/${dd.slice(5, 7)} בשעה ${time} · ${name} · ${Number(b.participants || 2)} שחקנים`).catch(() => {});
+                await createOffer(dd, time, name, b.customercell || b.cell || '', Number(b.participants || 0) || null).catch(e => console.warn('createOffer', e.message));
                 if (dd === jlDate(0) || dd === jlDate(1)) {
                     const as = await gdb().collection('assignments').doc(`${dd}_${time.replace(':', '')}`).get();
                     if (!as.exists) await pushTo('admin', `תור ${dd === jlDate(0) ? 'להיום' : 'למחר'} ללא מפעיל`, `${time} · ${name} · לחץ לשיוך`, 'calendar').catch(() => {});

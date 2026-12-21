@@ -37,6 +37,8 @@ service cloud.firestore {
       allow update: if signed() && request.resource.data.employeeId == me()
         && get(/databases/$(database)/documents/swaps/$(id + '_' + resource.data.employeeId)).data.status == 'pending';
     }
+    // הצעות תורים: עובד קורא רק הצעות שנשלחו אליו. האישור והדחייה נעשים דרך פונקציית שרת.
+    match /offers/{id} { allow read: if signed() && me() in resource.data.targets; }
     match /swaps/{id} {
       allow read: if signed();
       allow create: if signed() && request.resource.data.fromEmpId == me();
