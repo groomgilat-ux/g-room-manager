@@ -78,6 +78,8 @@
         /* חלונות קופצים ורכיבים פנימיים בסגנון זכוכית */
         html.glass .fixed.inset-0.bg-black\/80 { background: rgba(6,8,20,0.42) !important; -webkit-backdrop-filter: blur(10px) saturate(130%); backdrop-filter: blur(10px) saturate(130%); }
         html.glass .fixed.inset-0 > div.bg-gray-900 { background: linear-gradient(160deg, rgba(255,255,255,0.16), rgba(255,255,255,0.07)) !important; -webkit-backdrop-filter: blur(34px) saturate(180%); backdrop-filter: blur(34px) saturate(180%); border: 1px solid rgba(255,255,255,0.28) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 24px 70px rgba(0,0,0,0.55); border-radius: 26px; }
+        .calc-box { background: linear-gradient(160deg, rgba(255,255,255,0.12), rgba(255,255,255,0.05)) !important; -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%); border: 1px solid rgba(255,255,255,0.22) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,0.3); border-radius: 18px; }
+        .calc-total { background: linear-gradient(160deg, rgba(255,255,255,0.2), rgba(255,255,255,0.07)) !important; -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%); border: 1px solid rgba(255,255,255,0.34) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 8px 24px rgba(0,0,0,0.28); border-radius: 18px; }
         html.glass .bg-gray-900\/50, html.glass .bg-gray-900\/60, html.glass .bg-gray-900\/70, html.glass .bg-black\/20, html.glass .bg-white\/5 { background: rgba(255,255,255,0.08) !important; }
         html.glass .bg-gray-800\/30, html.glass .bg-gray-800\/70 { background: rgba(255,255,255,0.08) !important; }
         html.glass .bg-gray-700, html.glass .hover\:bg-gray-700:hover { background: rgba(255,255,255,0.18) !important; }
@@ -829,7 +831,7 @@
                 <div className="mt-4 flex items-center gap-2"><span className="text-sm opacity-80">חלוקה לסבבים:</span>{[1, 2, 3].map(x => <button key={x} type="button" className={`chip-btn ${rounds === x ? 'tint' : ''}`} onClick={() => setRounds(x)}>{x === 1 ? 'סבב אחד' : `${x} סבבים`}</button>)}</div>
                 {rounds > 1 && n > 0 && <div className="text-xs opacity-60 mt-1">{R < rounds ? `מעט שחקנים לחלוקה, מחושב ל-${R} סבבים. ` : ''}השחקנים וההנחות מתחלקים שווה בין הסבבים (העודף לסבב הראשון), וכל סבב מחושב לפי המחירון של כמות השחקנים שלו.</div>}
                 <div className="bg-amber-900/20 p-3 rounded-lg border border-amber-800/50 mt-4"><label className="flex items-center gap-2 cursor-pointer font-bold text-amber-300 text-sm"><input type="checkbox" checked={hostUsed} onChange={ev => setHostUsed(ev.target.checked)} className="w-5 h-5" />חדר אירוח מעבר לזמן המשחק</label>{hostUsed && (<div className="mt-3 flex items-center gap-3"><select className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2" value={hostMin} onChange={ev => setHostMin(Number(ev.target.value))}>{HOSTING_STEPS.map(m => <option key={m} value={m}>{hostLbl(m)}</option>)}</select><span className="text-xs opacity-70">₪{hostingRate(pr)} לשעה</span></div>)}</div>
-                <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 mt-4 space-y-2">
+                <div className="calc-box p-4 mt-4 space-y-2">
                     <div className="text-xs opacity-70">סה"כ שחקנים: {n}{R === 1 ? ` · מחיר למשתתף: ₪${rows[0].b}` : ''}</div>
                     {rows.map((x, i) => (<div key={i} className="space-y-1">
                         {R > 1 && <div className="text-sm font-bold text-indigo-300 pt-1">סבב {i + 1}: {x.sz} שחקנים · ₪{x.b} לשחקן</div>}
@@ -841,8 +843,8 @@
                     {hostUsed ? <>
                         <Row l='סה"כ חדר בריחה' v={`₪${gameTotal}`} />
                         <Row l={`חדר אירוח (${hostLbl(hostMin)})`} v={`+₪${fmt(hostAmt)}`} c="text-amber-300" />
-                        <div className="flex justify-between text-2xl font-bold bg-gray-900 p-3 rounded-lg border border-gray-700 mt-2"><span>סה"כ כולל אירוח:</span><span className="text-green-400">₪{final}</span></div>
-                    </> : <div className="flex justify-between text-2xl font-bold bg-gray-900 p-3 rounded-lg border border-gray-700 mt-2"><span>סה"כ:</span><span className="text-green-400">₪{gameTotal}</span></div>}
+                        <div className="flex justify-between text-2xl font-bold calc-total p-3 mt-2"><span>סה"כ כולל אירוח:</span><span className="text-green-400">₪{final}</span></div>
+                    </> : <div className="flex justify-between text-2xl font-bold calc-total p-3 mt-2"><span>סה"כ:</span><span className="text-green-400">₪{gameTotal}</span></div>}
                     {n > 0 && <div className="text-xs opacity-60 text-center">כ-₪{fmt(Math.round(gameTotal / n * 100) / 100)} לשחקן · מעוגל כלפי מעלה לשקל שלם</div>}
                 </div>
                 <div className="mt-4 flex gap-2"><button type="button" className="chip-btn tint" onClick={copy}>{copied ? 'הועתק ✓' : 'העתק הודעה ללקוח'}</button><button type="button" className="chip-btn" onClick={() => { setReg(''); setKids(''); setElig(''); setRounds(1); setHostUsed(false); setHostMin(60); }}>איפוס</button></div>
