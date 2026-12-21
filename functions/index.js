@@ -790,6 +790,16 @@ exports.offerFollowUp = onSchedule({ schedule: 'every 15 minutes', timeZone: 'As
 // ===================== Webhook של Tor4You =====================
 // הכתובת נרשמת ב-Tor4You: הגדרות / קישוריות / Webhook. הסוד מודבק במסך ההגדרות של המערכת.
 const crypto = require("crypto");
+// מחפש את מספר הטלפון של הלקוח בהודעת ה-Webhook (שם השדה לא מתועד בוודאות): קודם שדות עם שם מתאים, ואז כל ערך שנראה כמו נייד ישראלי
+const webhookPhone = (b) => {
+    const norm = (v) => String(v || '').replace(/[^\d+]/g, '').replace(/^\+972/, '0').replace(/^972/, '0');
+    const isCell = (v) => /^05\d{8}$/.test(norm(v));
+    const keys = Object.keys(b || {});
+    const named = keys.filter(k => /cell|phone|mobile|tel/i.test(k)).find(k => isCell(b[k]));
+    const any = named || keys.find(k => typeof b[k] !== 'object' && isCell(b[k]));
+    console.log('webhook fields:', keys.join(','), '| phone field:', any || 'none');
+    return any ? norm(b[any]) : '';
+};
 exports.tor4youWebhook = functions.https.onRequest(async (req, res) => {
     if (req.method !== 'POST') return res.status(405).send('POST only');
     try {
@@ -815,7 +825,7 @@ exports.tor4youWebhook = functions.https.onRequest(async (req, res) => {
                 const name = `${b.customerfirst || ''} ${b.customerlast || ''}`.trim() || 'לקוח';
                 await markStamp(stamp); // שהסריקה הגיבוי לא תתריע שוב
                 await pushTo('admin', 'קבוצה חדשה ביומן', `${dd.slice(8, 10)}/${dd.slice(5, 7)} בשעה ${time} · ${name} · ${Number(b.participants || 2)} שחקנים`).catch(() => {});
-                await createOffer(dd, time, name, b.customercell || b.cell || '', Number(b.participants || 0) || null).catch(e => console.warn('createOffer', e.message));
+                await createOffer(dd, time, name, webhookPhone(b), Number(b.participants || 0) || null).catch(e => console.warn('createOffer', e.message));
                 if (dd === jlDate(0) || dd === jlDate(1)) {
                     const as = await gdb().collection('assignments').doc(`${dd}_${time.replace(':', '')}`).get();
                     if (!as.exists) await pushTo('admin', `תור ${dd === jlDate(0) ? 'להיום' : 'למחר'} ללא מפעיל`, `${time} · ${name} · לחץ לשיוך`, 'calendar').catch(() => {});
