@@ -797,7 +797,7 @@
 
         // מחשבון מחירים למנהל: כלי עזר למענה ללקוחות (בלי אמצעי תשלום ושוברים). אותם כללי חישוב כמו בדיווח קבוצה.
         const PriceCalcModal = ({ settings, onClose }) => {
-            const [players, setPlayers] = useState(4); const [kids, setKids] = useState(0); const [eligible, setEligible] = useState(0); const [copied, setCopied] = useState(false); const [hostUsed, setHostUsed] = useState(false); const [hostMin, setHostMin] = useState(60);
+            const [players, setPlayers] = useState(''); const [kids, setKids] = useState(''); const [eligible, setEligible] = useState(''); const [copied, setCopied] = useState(false); const [hostUsed, setHostUsed] = useState(false); const [hostMin, setHostMin] = useState(60);
             const pr = settings?.pricing; const n = Math.max(0, Math.floor(Number(players) || 0)); const k = Math.max(0, Math.floor(Number(kids) || 0)); const e = Math.max(0, Math.floor(Number(eligible) || 0));
             const dk = Number(pr?.discountKids || 15), de = Number(pr?.discountEligible || 10);
             const base = getBasePrice(n, pr); const original = base * n;
@@ -823,7 +823,7 @@
                     <div className="flex justify-between text-2xl font-bold bg-gray-900 p-3 rounded-lg border border-gray-700 mt-2"><span>סה"כ:</span><span className="text-green-400">₪{final}</span></div>
                     {n > 0 && <div className="text-xs opacity-60 text-center">כ-₪{fmt(Math.round(Math.ceil(original - kidsDisc - eligDisc) / n * 100) / 100)} לשחקן{hostUsed ? ' (לא כולל חדר אירוח)' : ''} · מעוגל כלפי מעלה לשקל שלם</div>}
                 </div>
-                <div className="mt-4 flex gap-2"><button type="button" className="chip-btn tint" onClick={copy}>{copied ? 'הועתק ✓' : 'העתק הודעה ללקוח'}</button><button type="button" className="chip-btn" onClick={() => { setKids(0); setEligible(0); setPlayers(4); setHostUsed(false); setHostMin(60); }}>איפוס</button></div>
+                <div className="mt-4 flex gap-2"><button type="button" className="chip-btn tint" onClick={copy}>{copied ? 'הועתק ✓' : 'העתק הודעה ללקוח'}</button><button type="button" className="chip-btn" onClick={() => { setKids(''); setEligible(''); setPlayers(''); setHostUsed(false); setHostMin(60); }}>איפוס</button></div>
             </div></div>);
         };
         const PriceCalcFab = ({ settings }) => {
