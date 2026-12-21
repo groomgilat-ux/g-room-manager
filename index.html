@@ -806,8 +806,15 @@
             const hostAmt = hostUsed ? +(hostingRate(pr) * hostMin / 60).toFixed(2) : 0; const hostLbl = (m) => m >= 60 ? `${Math.floor(m / 60)} שעות${m % 60 ? ` ו-${m % 60} דק׳` : ''}`.replace('1 שעות', 'שעה') : `${m} דקות`;
             const final = Math.ceil(hostAmt + r * base + k * kidP + e * eligP);
             const fmt = (x) => Number.isInteger(x) ? x : x.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-            const parts = [r ? `${r} רגיל` : '', k ? `${k} ילד` : '', e ? `${e} חייל/סטודנט/נכה` : ''].filter(Boolean);
-            const msg = `מחיר ל-${n} שחקנים${parts.length > 1 ? ' (' + parts.join(', ') + ')' : ''}: ₪${gameTotal}` + (hostUsed ? ` + חדר אירוח (${hostLbl(hostMin)}) ₪${fmt(hostAmt)} · סה"כ ₪${final}` : '');
+            const kidDisc = k * base * dk / 100, eligDisc = e * base * de / 100, totDisc = kidDisc + eligDisc;
+            const cLbl = [r ? `${r} ${r === 1 ? 'רגיל' : 'רגילים'}` : '', k ? (k === 1 ? 'ילד אחד (עד גיל 12)' : `${k} ילדים (עד גיל 12)`) : '', e ? (e === 1 ? 'חייל/סטודנט/נכה אחד' : `${e} חייל/סטודנט/נכה`) : ''].filter(Boolean).join(', ');
+            const lines = [`*הצעת מחיר ל-${n === 1 ? 'שחקן אחד' : n + ' שחקנים'}*`];
+            if (k || e) lines.push(cLbl);
+            if (n > 0) { lines.push(''); lines.push(`מחיר לשחקן בקבוצה של ${n}: ₪${base}`); }
+            if (totDisc > 0) { lines.push(`מחיר מקורי: ₪${n * base}`); lines.push(`הנחות: -₪${fmt(totDisc)} (${[k ? `ילד ${dk}%: -₪${fmt(kidDisc)}` : '', e ? `חייל/סטודנט/נכה ${de}%: -₪${fmt(eligDisc)}` : ''].filter(Boolean).join(', ')})`); }
+            if (hostUsed) lines.push(`חדר אירוח (${hostLbl(hostMin)}): +₪${fmt(hostAmt)}`);
+            lines.push(`*סה"כ: ₪${final}*`);
+            const msg = lines.join('\n');
             const copy = async () => { try { await navigator.clipboard.writeText(msg); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch (x) { alert(msg); } };
             const Row = ({ l, v, c }) => (<div className={`flex justify-between gap-3 text-sm ${c || 'opacity-90'}`}><span>{l}</span><span className="font-bold whitespace-nowrap">{v}</span></div>);
             return (<div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[70] p-4" onClick={onClose}><div className="bg-gray-900 p-6 rounded-xl w-full max-w-sm border border-gray-700 shadow-2xl max-h-[95vh] overflow-y-auto" onClick={ev => ev.stopPropagation()}>
