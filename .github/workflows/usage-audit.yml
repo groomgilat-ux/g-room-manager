@@ -1,0 +1,44 @@
+name: Usage Audit (read-only)
+on:
+  workflow_dispatch:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: בדיקת שימוש ועלויות (לקריאה בלבד)
+        continue-on-error: true
+        run: |
+          P=g-room-escape-room-management
+          T=$(gcloud auth print-access-token)
+          H="Authorization: Bearer $T"
+          echo "== scheduler jobs =="; for L in us-central1 europe-west1 us-east1; do gcloud scheduler jobs list --project $P --location $L --format="table(name.basename(),schedule,state)" 2>&1 | head -30; done
+          echo "== artifact registry =="; gcloud artifacts repositories list --project $P --format="table(name.basename(),location,format,sizeBytes)" 2>&1 | head
+          echo "== storage buckets =="; for B in $(gsutil ls -p $P 2>/dev/null); do echo -n "$B  "; gsutil du -s $B 2>/dev/null | head -1; done
+          echo "== firestore + run metrics (21 days) =="
+          python3 - <<'PY'
+          import json,subprocess,datetime,urllib.request,urllib.parse
+          P='g-room-escape-room-management'
+          tok=subprocess.check_output(['gcloud','auth','print-access-token']).decode().strip()
+          end=datetime.datetime.utcnow(); start=end-datetime.timedelta(days=21)
+          def q(metric,group=None,extra=''):
+              params={'filter':f'metric.type="{metric}"{extra}','interval.startTime':start.isoformat()+'Z','interval.endTime':end.isoformat()+'Z',
+                      'aggregation.alignmentPeriod':'1814400s','aggregation.perSeriesAligner':'ALIGN_SUM','aggregation.crossSeriesReducer':'REDUCE_SUM'}
+              if group: params['aggregation.groupByFields']=group
+              u=f'https://monitoring.googleapis.com/v3/projects/{P}/timeSeries?'+urllib.parse.urlencode(params)
+              r=urllib.request.Request(u,headers={'Authorization':'Bearer '+tok})
+              try:
+                  d=json.load(urllib.request.urlopen(r))
+              except Exception as e:
+                  print(metric,'ERR',e); return
+              ts=d.get('timeSeries',[])
+              if not ts: print(metric,'(no data)'); return
+              for s in ts:
+                  tot=sum(int(p['value'].get('int64Value',0)) or float(p['value'].get('doubleValue',0)) for p in s['points'])
+                  print(metric,s.get('resource',{}).get('labels',{}).get('service_name','') or s.get('metric',{}).get('labels',''),int(tot))
+          for m in ['firestore.googleapis.com/document/read_count','firestore.googleapis.com/document/write_count','firestore.googleapis.com/document/delete_count']: q(m)
+          q('run.googleapis.com/request_count','resource.label.service_name')
+          PY
