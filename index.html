@@ -797,14 +797,15 @@
 
         // מחשבון מחירים למנהל: כלי עזר למענה ללקוחות (בלי אמצעי תשלום ושוברים). אותם כללי חישוב כמו בדיווח קבוצה.
         const PriceCalcModal = ({ settings, onClose }) => {
-            const [players, setPlayers] = useState(4); const [kids, setKids] = useState(0); const [eligible, setEligible] = useState(0); const [copied, setCopied] = useState(false);
+            const [players, setPlayers] = useState(4); const [kids, setKids] = useState(0); const [eligible, setEligible] = useState(0); const [copied, setCopied] = useState(false); const [hostUsed, setHostUsed] = useState(false); const [hostMin, setHostMin] = useState(60);
             const pr = settings?.pricing; const n = Math.max(0, Math.floor(Number(players) || 0)); const k = Math.max(0, Math.floor(Number(kids) || 0)); const e = Math.max(0, Math.floor(Number(eligible) || 0));
             const dk = Number(pr?.discountKids || 15), de = Number(pr?.discountEligible || 10);
             const base = getBasePrice(n, pr); const original = base * n;
             const kidsDisc = k * base * (dk / 100); const eligDisc = e * base * (de / 100);
-            const final = Math.ceil(original - kidsDisc - eligDisc); const over = k + e > n;
+            const hostAmt = hostUsed ? +(hostingRate(pr) * hostMin / 60).toFixed(2) : 0; const hostLbl = (m) => m >= 60 ? `${Math.floor(m / 60)} שעות${m % 60 ? ` ו-${m % 60} דק׳` : ''}`.replace('1 שעות', 'שעה') : `${m} דקות`;
+            const final = Math.ceil(hostAmt + original - kidsDisc - eligDisc); const over = k + e > n;
             const fmt = (x) => Number.isInteger(x) ? x : x.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-            const msg = `מחיר ל-${n} שחקנים: ₪${final}` + ((k || e) ? ` (כולל ${[k ? `${k} ילדים ${dk}% הנחה` : '', e ? `${e} זכאים ${de}% הנחה` : ''].filter(Boolean).join(' ו-')})` : '') + ` · ₪${fmt(Math.round(final / (n || 1) * 100) / 100)} לשחקן`;
+            const msg = `מחיר ל-${n} שחקנים: ₪${Math.ceil(original - kidsDisc - eligDisc)}` + ((k || e) ? ` (כולל ${[k ? `${k} ילדים ${dk}% הנחה` : '', e ? `${e} זכאים ${de}% הנחה` : ''].filter(Boolean).join(' ו-')})` : '') + (hostUsed ? ` + חדר אירוח (${hostLbl(hostMin)}) ₪${fmt(hostAmt)}` : '') + ` · סה"כ ₪${final}`;
             const copy = async () => { try { await navigator.clipboard.writeText(msg); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch (x) { alert(msg); } };
             const Row = ({ l, v, c }) => (<div className={`flex justify-between text-sm ${c || 'opacity-90'}`}><span>{l}</span><span className="font-bold">{v}</span></div>);
             return (<div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[70] p-4" onClick={onClose}><div className="bg-gray-900 p-6 rounded-xl w-full max-w-sm border border-gray-700 shadow-2xl max-h-[95vh] overflow-y-auto" onClick={ev => ev.stopPropagation()}>
@@ -812,15 +813,17 @@
                 <div className="grid grid-cols-3 gap-2"><Input label="שחקנים" type="number" min="1" inputMode="numeric" value={players} onChange={ev => setPlayers(ev.target.value)} /><Input label="ילדים (עד 12)" type="number" min="0" inputMode="numeric" value={kids} onChange={ev => setKids(ev.target.value)} /><Input label="זכאים" type="number" min="0" inputMode="numeric" value={eligible} onChange={ev => setEligible(ev.target.value)} /></div>
                 <div className="text-xs opacity-60 mt-1">זכאים: סטודנט / חייל / נכה</div>
                 {over && <div className="mt-3 text-sm text-amber-300 bg-amber-900/20 border border-amber-700/40 rounded-lg p-2">שים לב: ילדים וזכאים יחד ({k + e}) יותר ממספר השחקנים ({n}).</div>}
+                <div className="bg-amber-900/20 p-3 rounded-lg border border-amber-800/50 mt-4"><label className="flex items-center gap-2 cursor-pointer font-bold text-amber-300 text-sm"><input type="checkbox" checked={hostUsed} onChange={ev => setHostUsed(ev.target.checked)} className="w-5 h-5" />חדר אירוח מעבר לזמן המשחק</label>{hostUsed && (<div className="mt-3 flex items-center gap-3"><select className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2" value={hostMin} onChange={ev => setHostMin(Number(ev.target.value))}>{HOSTING_STEPS.map(m => <option key={m} value={m}>{hostLbl(m)}</option>)}</select><span className="text-xs opacity-70">₪{hostingRate(pr)} לשעה</span></div>)}</div>
                 <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 mt-4 space-y-2">
                     <Row l="מחיר למשתתף (לפי מספר שחקנים)" v={`₪${base}`} />
                     <Row l={`מחיר בסיס (${n} × ₪${base})`} v={`₪${original}`} />
                     {k > 0 && <Row l={`הנחת ילדים (${k} × ₪${base} × ${dk}%)`} v={`-₪${fmt(kidsDisc)}`} c="text-red-400" />}
                     {e > 0 && <Row l={`הנחת זכאים (${e} × ₪${base} × ${de}%)`} v={`-₪${fmt(eligDisc)}`} c="text-red-400" />}
+                    {hostUsed && <Row l={`חדר אירוח (${hostLbl(hostMin)})`} v={`+₪${fmt(hostAmt)}`} c="text-amber-300" />}
                     <div className="flex justify-between text-2xl font-bold bg-gray-900 p-3 rounded-lg border border-gray-700 mt-2"><span>סה"כ:</span><span className="text-green-400">₪{final}</span></div>
-                    {n > 0 && <div className="text-xs opacity-60 text-center">כ-₪{fmt(Math.round(final / n * 100) / 100)} לשחקן (מעוגל כלפי מעלה לשקל שלם)</div>}
+                    {n > 0 && <div className="text-xs opacity-60 text-center">כ-₪{fmt(Math.round(Math.ceil(original - kidsDisc - eligDisc) / n * 100) / 100)} לשחקן{hostUsed ? ' (לא כולל חדר אירוח)' : ''} · מעוגל כלפי מעלה לשקל שלם</div>}
                 </div>
-                <div className="mt-4 flex gap-2"><button type="button" className="chip-btn tint" onClick={copy}>{copied ? 'הועתק ✓' : 'העתק הודעה ללקוח'}</button><button type="button" className="chip-btn" onClick={() => { setKids(0); setEligible(0); setPlayers(4); }}>איפוס</button></div>
+                <div className="mt-4 flex gap-2"><button type="button" className="chip-btn tint" onClick={copy}>{copied ? 'הועתק ✓' : 'העתק הודעה ללקוח'}</button><button type="button" className="chip-btn" onClick={() => { setKids(0); setEligible(0); setPlayers(4); setHostUsed(false); setHostMin(60); }}>איפוס</button></div>
             </div></div>);
         };
         const PriceCalcFab = ({ settings }) => {
