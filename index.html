@@ -162,7 +162,7 @@
                 </div></div></Portal>}
             </>);
         };
-        import { User, Users, Calendar, DollarSign, Settings, LogOut, Plus, Clock, FileText, Mail, CheckCircle, XCircle, Lock, AlertTriangle, X as XIcon, Edit2, CheckSquare, Coins, LineChart, Receipt, Download, Trash2, Check, ChevronRight, ChevronLeft, Loader, Bell, Wrench, History, MessageCircle, Home, Menu } from 'lucide-react';
+        import { User, Users, Calendar, DollarSign, Settings, LogOut, Plus, Clock, FileText, Mail, CheckCircle, XCircle, Lock, AlertTriangle, X as XIcon, Edit2, CheckSquare, Coins, LineChart, Receipt, Download, Trash2, Check, ChevronRight, ChevronLeft, Loader, Bell, Wrench, History, MessageCircle, Home, Menu, Calculator } from 'lucide-react';
         import { initializeApp } from 'firebase/app';
         import { getAuth, signInAnonymously, signInWithCustomToken, signOut, onAuthStateChanged } from 'firebase/auth';
         import { getFirestore, collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, deleteField } from 'firebase/firestore';
@@ -795,6 +795,41 @@
             );
         };
 
+        // מחשבון מחירים למנהל: כלי עזר למענה ללקוחות (בלי אמצעי תשלום ושוברים). אותם כללי חישוב כמו בדיווח קבוצה.
+        const PriceCalcModal = ({ settings, onClose }) => {
+            const [players, setPlayers] = useState(4); const [kids, setKids] = useState(0); const [eligible, setEligible] = useState(0); const [copied, setCopied] = useState(false);
+            const pr = settings?.pricing; const n = Math.max(0, Math.floor(Number(players) || 0)); const k = Math.max(0, Math.floor(Number(kids) || 0)); const e = Math.max(0, Math.floor(Number(eligible) || 0));
+            const dk = Number(pr?.discountKids || 15), de = Number(pr?.discountEligible || 10);
+            const base = getBasePrice(n, pr); const original = base * n;
+            const kidsDisc = k * base * (dk / 100); const eligDisc = e * base * (de / 100);
+            const final = Math.ceil(original - kidsDisc - eligDisc); const over = k + e > n;
+            const fmt = (x) => Number.isInteger(x) ? x : x.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+            const msg = `מחיר ל-${n} שחקנים: ₪${final}` + ((k || e) ? ` (כולל ${[k ? `${k} ילדים ${dk}% הנחה` : '', e ? `${e} זכאים ${de}% הנחה` : ''].filter(Boolean).join(' ו-')})` : '') + ` · ₪${fmt(Math.round(final / (n || 1) * 100) / 100)} לשחקן`;
+            const copy = async () => { try { await navigator.clipboard.writeText(msg); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch (x) { alert(msg); } };
+            const Row = ({ l, v, c }) => (<div className={`flex justify-between text-sm ${c || 'opacity-90'}`}><span>{l}</span><span className="font-bold">{v}</span></div>);
+            return (<div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[70] p-4" onClick={onClose}><div className="bg-gray-900 p-6 rounded-xl w-full max-w-sm border border-gray-700 shadow-2xl max-h-[95vh] overflow-y-auto" onClick={ev => ev.stopPropagation()}>
+                <div className="flex items-center justify-between mb-4"><h3 className="font-bold text-xl flex items-center gap-2"><Calculator size={20} /> מחשבון מחירים</h3><button type="button" className="opacity-70 hover:opacity-100" onClick={onClose} aria-label="סגור"><XIcon size={20} /></button></div>
+                <div className="grid grid-cols-3 gap-2"><Input label="שחקנים" type="number" min="1" inputMode="numeric" value={players} onChange={ev => setPlayers(ev.target.value)} /><Input label="ילדים (עד 12)" type="number" min="0" inputMode="numeric" value={kids} onChange={ev => setKids(ev.target.value)} /><Input label="זכאים" type="number" min="0" inputMode="numeric" value={eligible} onChange={ev => setEligible(ev.target.value)} /></div>
+                <div className="text-xs opacity-60 mt-1">זכאים: סטודנט / חייל / נכה</div>
+                {over && <div className="mt-3 text-sm text-amber-300 bg-amber-900/20 border border-amber-700/40 rounded-lg p-2">שים לב: ילדים וזכאים יחד ({k + e}) יותר ממספר השחקנים ({n}).</div>}
+                <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 mt-4 space-y-2">
+                    <Row l="מחיר למשתתף (לפי מספר שחקנים)" v={`₪${base}`} />
+                    <Row l={`מחיר בסיס (${n} × ₪${base})`} v={`₪${original}`} />
+                    {k > 0 && <Row l={`הנחת ילדים (${k} × ₪${base} × ${dk}%)`} v={`-₪${fmt(kidsDisc)}`} c="text-red-400" />}
+                    {e > 0 && <Row l={`הנחת זכאים (${e} × ₪${base} × ${de}%)`} v={`-₪${fmt(eligDisc)}`} c="text-red-400" />}
+                    <div className="flex justify-between text-2xl font-bold bg-gray-900 p-3 rounded-lg border border-gray-700 mt-2"><span>סה"כ:</span><span className="text-green-400">₪{final}</span></div>
+                    {n > 0 && <div className="text-xs opacity-60 text-center">כ-₪{fmt(Math.round(final / n * 100) / 100)} לשחקן (מעוגל כלפי מעלה לשקל שלם)</div>}
+                </div>
+                <div className="mt-4 flex gap-2"><button type="button" className="chip-btn tint" onClick={copy}>{copied ? 'הועתק ✓' : 'העתק הודעה ללקוח'}</button><button type="button" className="chip-btn" onClick={() => { setKids(0); setEligible(0); setPlayers(4); }}>איפוס</button></div>
+            </div></div>);
+        };
+        const PriceCalcFab = ({ settings }) => {
+            const [open, setOpen] = useState(false); const mob = useIsMobile();
+            return (<>
+                <button type="button" className="chip-btn chip-icon" title="מחשבון מחירים" aria-label="מחשבון מחירים" onClick={() => setOpen(true)} style={{ position: 'fixed', left: 14, bottom: mob ? 'calc(96px + env(safe-area-inset-bottom))' : 20, zIndex: 45 }}><Calculator size={20} /></button>
+                {open && <Portal><PriceCalcModal settings={settings} onClose={() => setOpen(false)} /></Portal>}
+            </>);
+        };
         const EmployeeUpcoming = ({ employee, assignments, settings, swaps, employees, offers }) => {
             const todayStr = new Date().toISOString().slice(0, 10);
             const myAssignments = (assignments||[]).filter(a => a.employeeId === employee.id && (a.date||'') >= todayStr).sort((a,b) => `${a.date||''} ${a.time||''}`.localeCompare(`${b.date||''} ${b.time||''}`));
@@ -1694,12 +1729,12 @@
 
             if (isMobile && currentUser.role === 'admin') return (
                 <div className="min-h-screen font-sans">
-                    <main className="px-3 py-4 w-full"><NotifyBar user={currentUser} /><MobileAdmin data={data} settings={settings} onLogout={() => { detachPush(); setCurrentUser(null); setLogin({ code: '', empId: '' }); }} /></main>
+                    <main className="px-3 py-4 w-full"><NotifyBar user={currentUser} /><MobileAdmin data={data} settings={settings} onLogout={() => { detachPush(); setCurrentUser(null); setLogin({ code: '', empId: '' }); }} /></main><PriceCalcFab settings={settings} />
                 </div>
             );
 
             if (currentUser.role === 'admin') return (
-                <div className="min-h-screen font-sans"><DesktopAdmin data={data} settings={settings} user={currentUser} dbConn={dbConn} onLogout={() => { detachPush(); setCurrentUser(null); setLogin({ code: '', empId: '' }); }} /></div>
+                <div className="min-h-screen font-sans"><DesktopAdmin data={data} settings={settings} user={currentUser} dbConn={dbConn} onLogout={() => { detachPush(); setCurrentUser(null); setLogin({ code: '', empId: '' }); }} /><PriceCalcFab settings={settings} /></div>
             );
 
             return (
